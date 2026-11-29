@@ -64,11 +64,12 @@ class RecoveringCalls:
 
     async def _connect(self, deadline):
         while True:
+            remaining = self._remaining(deadline)
             stack = AsyncExitStack()
             try:
                 session = await asyncio.wait_for(
                     stack.enter_async_context(self._factory()),
-                    timeout=self._remaining(deadline),
+                    timeout=remaining,
                 )
             except ssl.SSLError:
                 await stack.aclose()
