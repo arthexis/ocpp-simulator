@@ -8,6 +8,7 @@ retried automatically.
 from __future__ import annotations
 
 import asyncio
+import math
 import ssl
 import uuid
 from contextlib import AsyncExitStack
@@ -27,7 +28,8 @@ class RecoveringCalls:
     """Retain charging state in the caller while replacing only its transport."""
 
     def __init__(self, session_factory, *, recovery_timeout, response_timeout, retry_interval=1.0):
-        if min(recovery_timeout, response_timeout, retry_interval) <= 0:
+        if not all(math.isfinite(value) and value > 0 for value in
+                   (recovery_timeout, response_timeout, retry_interval)):
             raise ValueError("recovery timeouts and retry interval must be positive")
         self._factory = session_factory
         self._window = recovery_timeout
@@ -89,10 +91,11 @@ class RecoveringCalls:
             if self._session is None:
                 await self._connect(deadline)
             while True:
+                timeout = min(self._response_timeout, self._remaining(deadline))
                 try:
                     return await asyncio.wait_for(
                         self._session.call(payload, suppress=False, unique_id=message_id),
-                        timeout=min(self._response_timeout, self._remaining(deadline)),
+                        timeout=timeout,
                     )
                 except ssl.SSLError:
                     raise
