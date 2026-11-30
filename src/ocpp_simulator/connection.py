@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 import websockets
 
 from ocpp_simulator.charger import SimulatorChargePoint
+from ocpp_simulator.battery import Battery
 from ocpp_simulator.charging import simulate_charge
 from ocpp_simulator.recovery import RecoveringCalls
 
@@ -71,6 +72,10 @@ async def run_charge_point(*, cp: str, url: str, ca: str | None, vendor: str,
         except (NotImplementedError, RuntimeError):
             pass
     if reconnect_timeout:
+        # Own the simulated battery at the charge lifecycle, not at the
+        # WebSocket session: replacing a transport must never reset SOC.
+        battery = Battery(capacity_kwh=battery_kwh, soc=initial_soc,
+                          seed=seed + connector)
         @asynccontextmanager
         async def recovery_session():
             print(f"Connecting: {url}", flush=True)
@@ -110,6 +115,7 @@ async def run_charge_point(*, cp: str, url: str, ca: str | None, vendor: str,
                     energy = await simulate_charge(
                         point, connector=connector, rfid=rfid, power_kw=power_kw,
                         duration=duration, meter_interval=meter_interval, stop_event=stopping,
+                        battery=battery,
                     )
                     print(f"Transaction complete: {energy} Wh", flush=True)
                 finally:
@@ -178,6 +184,8 @@ async def run_charge_point(*, cp: str, url: str, ca: str | None, vendor: str,
                         charge_point, connector=connector, rfid=rfid,
                         power_kw=power_kw, duration=duration,
                         meter_interval=meter_interval, stop_event=stopping,
+                        battery=Battery(capacity_kwh=battery_kwh, soc=initial_soc,
+                                        seed=seed + connector),
                     )
                     print(f"Transaction complete: {energy} Wh", flush=True)
                 finally:
