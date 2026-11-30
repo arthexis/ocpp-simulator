@@ -5,12 +5,14 @@ import asyncio
 import base64
 import signal
 import ssl
+from contextlib import asynccontextmanager
 from urllib.parse import urlsplit
 
 import websockets
 
 from ocpp_simulator.charger import SimulatorChargePoint
 from ocpp_simulator.charging import simulate_charge
+from ocpp_simulator.recovery import RecoveringCalls
 
 
 def tls_context(url: str, ca: str | None = None) -> ssl.SSLContext | None:
@@ -34,11 +36,14 @@ async def run_charge_point(*, cp: str, url: str, ca: str | None, vendor: str,
                            connectors: int = 1, battery_kwh: float = 60.0,
                            initial_soc: float = 30.0, seed: int = 1,
                            basic_password: str | None = None,
-                           basic_user: str | None = None) -> None:
+                           basic_user: str | None = None,
+                           reconnect_timeout: float = 0.0) -> None:
     if not cp or "/" in cp:
         raise ValueError("--cp must be a non-empty charge-point identifier without '/'")
     if remote and connector is not None:
         raise ValueError("--remote cannot be combined with --connector")
+    if reconnect_timeout < 0 or (reconnect_timeout and (remote or connector is None)):
+        raise ValueError("--reconnect-timeout requires a single-connector charge and must be nonnegative")
     if connectors < 1:
         raise ValueError("--connectors must be positive")
     ssl_context = tls_context(url, ca)
@@ -65,6 +70,55 @@ async def run_charge_point(*, cp: str, url: str, ca: str | None, vendor: str,
             installed_signals.append(signum)
         except (NotImplementedError, RuntimeError):
             pass
+    if reconnect_timeout:
+        @asynccontextmanager
+        async def recovery_session():
+            print(f"Connecting: {url}", flush=True)
+            async with websockets.connect(
+                url, subprotocols=["ocpp1.6"], ssl=ssl_context,
+                open_timeout=connect_timeout, close_timeout=1,
+                extra_headers=headers,
+            ) as connection:
+                if connection.subprotocol != "ocpp1.6":
+                    raise RuntimeError("CSMS did not negotiate ocpp1.6")
+                point = SimulatorChargePoint(
+                    cp, connection, vendor=vendor, model=model, connectors=connectors,
+                    power_kw=power_kw, meter_interval=meter_interval,
+                    battery_kwh=battery_kwh, initial_soc=initial_soc, seed=seed,
+                )
+                receiver = asyncio.create_task(point.start())
+                try:
+                    response = await asyncio.wait_for(point.boot(), timeout=connect_timeout)
+                    if getattr(response, "status", None) != "Accepted":
+                        raise RuntimeError("BootNotification was not accepted")
+                    interval = getattr(response, "interval", None)
+                    if not isinstance(interval, int) or interval <= 0:
+                        raise RuntimeError("BootNotification returned an invalid heartbeat interval")
+                    point.heartbeat_interval = interval
+                    print("BootNotification: Accepted", flush=True)
+                    yield point
+                finally:
+                    receiver.cancel()
+                    await asyncio.gather(receiver, return_exceptions=True)
+        try:
+            async with RecoveringCalls(
+                recovery_session, recovery_timeout=reconnect_timeout,
+                response_timeout=connect_timeout,
+            ) as point:
+                heartbeat = asyncio.create_task(point.heartbeats())
+                try:
+                    energy = await simulate_charge(
+                        point, connector=connector, rfid=rfid, power_kw=power_kw,
+                        duration=duration, meter_interval=meter_interval, stop_event=stopping,
+                    )
+                    print(f"Transaction complete: {energy} Wh", flush=True)
+                finally:
+                    heartbeat.cancel()
+                    await asyncio.gather(heartbeat, return_exceptions=True)
+        finally:
+            for signum in installed_signals:
+                loop.remove_signal_handler(signum)
+        return
     print(f"Connecting: {url}", flush=True)
     async with websockets.connect(
         url, subprotocols=["ocpp1.6"], ssl=ssl_context,

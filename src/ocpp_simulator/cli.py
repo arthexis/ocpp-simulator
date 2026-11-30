@@ -24,6 +24,7 @@ def build_parser():
     run.add_argument("--vendor", default="Arthexis")
     run.add_argument("--model", default="Simulator")
     run.add_argument("--connect-timeout", type=float, default=10.0)
+    run.add_argument("--reconnect-timeout", type=float, default=0.0, help="Bounded transport recovery window per call (Python single-connector lab charge; 0 disables)")
     run.add_argument("--connector", type=int, help="Run one charge then exit")
     run.add_argument("--remote", action="store_true", help="Listen for remote CSMS commands")
     run.add_argument("--connectors", type=int, default=1, help="Number of simulated connectors")
@@ -109,6 +110,7 @@ def main_python(argv=None):
             remote=args.remote, connectors=args.connectors,
             battery_kwh=args.battery_kwh, initial_soc=args.soc, seed=args.seed,
             basic_password=args.basic_password, basic_user=args.basic_user,
+            reconnect_timeout=args.reconnect_timeout,
         ))
     except (OSError, ValueError, RuntimeError, TimeoutError) as exc:
         print(f"ocpp-simulator: {exc}", file=sys.stderr)

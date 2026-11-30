@@ -7,6 +7,7 @@ from decimal import Decimal
 
 from ocpp.v16 import call
 from ocpp.v16.datatypes import MeterValue, SampledValue
+from ocpp_simulator.recovery import StartTransactionUncertain
 
 
 def timestamp() -> str:
@@ -36,6 +37,7 @@ async def simulate_charge(
         raise RuntimeError("connector_already_charging")
     cp._charging_connectors.add(connector)
     transaction_id = None
+    start_uncertain = False
     elapsed = Decimal(0)
     initial_battery_wh = battery.energy_wh if battery is not None else 0.0
     try:
@@ -45,9 +47,13 @@ async def simulate_charge(
         authorized = await cp.call(call.AuthorizePayload(id_tag=rfid))
         if authorized.id_tag_info["status"] != "Accepted":
             raise RuntimeError("rfid_not_authorized")
-        started = await cp.call(call.StartTransactionPayload(
-            connector_id=connector, id_tag=rfid, meter_start=0, timestamp=timestamp(),
-        ))
+        try:
+            started = await cp.call(call.StartTransactionPayload(
+                connector_id=connector, id_tag=rfid, meter_start=0, timestamp=timestamp(),
+            ))
+        except StartTransactionUncertain:
+            start_uncertain = True
+            raise
         if started.id_tag_info["status"] != "Accepted":
             raise RuntimeError("start_transaction_rejected")
         transaction_id = started.transaction_id
@@ -96,7 +102,7 @@ async def simulate_charge(
         return final_wh
     finally:
         # Avoid reporting Available while an unsettled transaction is still open.
-        if transaction_id is None:
+        if transaction_id is None and not start_uncertain:
             await cp.call(call.StatusNotificationPayload(
                 connector_id=connector, error_code="NoError", status="Available",
             ))
