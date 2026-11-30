@@ -70,7 +70,7 @@ def _go_executable():
             path = Path(located) if located else None
     if path is None or not path.is_file() or not os.access(path, os.X_OK):
         raise RuntimeError(
-            "Go backend unavailable: install the Go binary with ./deploy.sh --with-go "
+            "Go backend unavailable: install the Go binary with ./deploy.sh "
             "or set OCPP_SIMULATOR_GO_BIN to a verified executable"
         )
     return str(path)

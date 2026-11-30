@@ -1,6 +1,5 @@
 """Battery taper, reproducibility and OCPP meter integration."""
 import asyncio
-from types import SimpleNamespace
 
 import pytest
 from ocpp.v16 import call
@@ -27,26 +26,13 @@ def test_capacity_and_full_charge_limit():
     assert battery.power_kw(7.2) == 0
 
 
-class Stub:
-    def __init__(self):
-        self.sent = []
-
-    async def call(self, payload):
-        self.sent.append(payload)
-        if isinstance(payload, call.AuthorizePayload):
-            return SimpleNamespace(id_tag_info={"status": "Accepted"})
-        if isinstance(payload, call.StartTransactionPayload):
-            return SimpleNamespace(id_tag_info={"status": "Accepted"}, transaction_id=17)
-        return SimpleNamespace()
-
-
 @pytest.mark.asyncio
-async def test_remote_battery_stops_naturally_and_sends_samples(monkeypatch):
+async def test_remote_battery_stops_naturally_and_sends_samples(monkeypatch, charge_point_factory):
     async def no_wait(_event, timeout):
         raise asyncio.TimeoutError
 
     monkeypatch.setattr("ocpp_simulator.charging.asyncio.wait_for", no_wait)
-    stub = Stub()
+    stub = charge_point_factory(transaction_id=17)
     battery = Battery(capacity_kwh=0.001, soc=95, seed=2)
     delivered = await simulate_charge(
         stub, connector=1, rfid="TEST", power_kw=7.2,
@@ -54,12 +40,12 @@ async def test_remote_battery_stops_naturally_and_sends_samples(monkeypatch):
         battery=battery,
     )
     assert battery.soc == 100
-    meters = [p for p in stub.sent if isinstance(p, call.MeterValuesPayload)]
+    meters = [p for p in stub.calls if isinstance(p, call.MeterValuesPayload)]
     assert meters
     assert all(any(v.measurand == "SoC" for v in m.meter_value[0].sampled_value) for m in meters)
     assert all(any(v.measurand == "Power.Active.Import" for v in m.meter_value[0].sampled_value) for m in meters)
-    assert next(p for p in stub.sent if isinstance(p, call.StopTransactionPayload)).meter_stop == delivered
-    assert stub.sent[-1].status == "Available"
+    assert next(p for p in stub.calls if isinstance(p, call.StopTransactionPayload)).meter_stop == delivered
+    assert stub.calls[-1].status == "Available"
 
 
 def test_bad_parameters():

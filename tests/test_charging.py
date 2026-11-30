@@ -1,29 +1,13 @@
 """Charging lifecycle and deterministic energy accounting."""
-from types import SimpleNamespace
-
 import pytest
 from ocpp.v16 import call
 
 from ocpp_simulator.charging import simulate_charge
 
 
-class FakeChargePoint:
-    def __init__(self, *, authorized=True):
-        self.calls = []
-        self.authorized = authorized
-
-    async def call(self, request):
-        self.calls.append(request)
-        if isinstance(request, call.AuthorizePayload):
-            return SimpleNamespace(id_tag_info={"status": "Accepted" if self.authorized else "Blocked"})
-        if isinstance(request, call.StartTransactionPayload):
-            return SimpleNamespace(id_tag_info={"status": "Accepted"}, transaction_id=42)
-        return SimpleNamespace()
-
-
 @pytest.mark.asyncio
-async def test_complete_transaction_and_meter_values():
-    cp = FakeChargePoint()
+async def test_complete_transaction_and_meter_values(charge_point_factory):
+    cp = charge_point_factory()
     wh = await simulate_charge(
         cp, connector=1, rfid="TEST001", power_kw=7.2,
         duration=0.1, meter_interval=0.05,
@@ -41,8 +25,8 @@ async def test_complete_transaction_and_meter_values():
 
 
 @pytest.mark.asyncio
-async def test_authorization_rejection_never_opens_transaction():
-    cp = FakeChargePoint(authorized=False)
+async def test_authorization_rejection_never_opens_transaction(charge_point_factory):
+    cp = charge_point_factory(authorized=False)
     with pytest.raises(RuntimeError, match="rfid_not_authorized"):
         await simulate_charge(cp, connector=1, rfid="BLOCKED", power_kw=7.2, duration=0)
     assert not any(isinstance(c, call.StartTransactionPayload) for c in cp.calls)
@@ -50,8 +34,8 @@ async def test_authorization_rejection_never_opens_transaction():
 
 
 @pytest.mark.asyncio
-async def test_invalid_charge_parameters():
-    cp = FakeChargePoint()
+async def test_invalid_charge_parameters(charge_point_factory):
+    cp = charge_point_factory()
     for kwargs in (
         {"connector": 0, "rfid": "A", "power_kw": 7.2, "duration": 1},
         {"connector": 1, "rfid": "", "power_kw": 7.2, "duration": 1},
@@ -63,12 +47,12 @@ async def test_invalid_charge_parameters():
 
 
 @pytest.mark.asyncio
-async def test_sixty_second_energy_without_wall_clock_delay(monkeypatch):
+async def test_sixty_second_energy_without_wall_clock_delay(monkeypatch, charge_point_factory):
     async def fast_sleep(_seconds):
         return None
 
     monkeypatch.setattr("ocpp_simulator.charging.asyncio.sleep", fast_sleep)
-    cp = FakeChargePoint()
+    cp = charge_point_factory()
     wh = await simulate_charge(
         cp, connector=2, rfid="A", power_kw=7.2,
         duration=60, meter_interval=15,
