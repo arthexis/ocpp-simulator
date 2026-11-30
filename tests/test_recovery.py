@@ -75,6 +75,7 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
                 cp="SIM-RECOVERY", url=f"ws://127.0.0.1:{port}/SIM-RECOVERY",
                 ca=None, vendor="Lab", model="Recovery", connector=1, rfid="LAB",
                 power_kw=36, duration=0.6, meter_interval=0.2,
+                battery_kwh=0.1, initial_soc=30,
                 connect_timeout=1.5, reconnect_timeout=10,
             ), timeout=20)
 
@@ -84,6 +85,13 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
         values = [int(m["meter_value"][0]["sampled_value"][0]["value"])
                   for m in evidence["meters"]]
         self.assertEqual([2, 2, 4, 6], values)
+        soc = [float(next(v["value"] for v in m["meter_value"][0]["sampled_value"]
+                          if v.get("measurand") == "SoC")) for m in evidence["meters"]]
+        self.assertEqual(soc[0], soc[1])
+        self.assertTrue(30 < soc[0] < soc[2] < soc[3] < 40)
+        self.assertTrue(all(any(v.get("measurand") == "Power.Active.Import"
+                                for v in m["meter_value"][0]["sampled_value"])
+                            for m in evidence["meters"]))
         self.assertTrue(all(m["transaction_id"] == 42 for m in evidence["meters"]))
         self.assertEqual(2, len(evidence["stops"]))
         self.assertEqual(evidence["stops"][0], evidence["stops"][1])
