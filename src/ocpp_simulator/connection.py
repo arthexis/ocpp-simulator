@@ -14,6 +14,7 @@ from ocpp_simulator.charger import SimulatorChargePoint
 from ocpp_simulator.battery import Battery
 from ocpp_simulator.charging import simulate_charge
 from ocpp_simulator.recovery import RecoveringCalls
+from ocpp_simulator.diagnostic_lab import DiagnosticLab, validate_lab_connection
 
 
 def tls_context(url: str, ca: str | None = None) -> ssl.SSLContext | None:
@@ -38,7 +39,9 @@ async def run_charge_point(*, cp: str, url: str, ca: str | None, vendor: str,
                            initial_soc: float = 30.0, seed: int = 1,
                            basic_password: str | None = None,
                            basic_user: str | None = None,
-                           reconnect_timeout: float = 0.0) -> None:
+                           reconnect_timeout: float = 0.0,
+                           diagnostic_origin: str | None = None,
+                           diagnostic_ca: str | None = None) -> None:
     if not cp or "/" in cp:
         raise ValueError("--cp must be a non-empty charge-point identifier without '/'")
     if remote and connector is not None:
@@ -47,6 +50,12 @@ async def run_charge_point(*, cp: str, url: str, ca: str | None, vendor: str,
         raise ValueError("--reconnect-timeout requires a single-connector charge and must be nonnegative")
     if connectors < 1:
         raise ValueError("--connectors must be positive")
+    diagnostics = None
+    if diagnostic_origin is not None or diagnostic_ca is not None:
+        if not remote or connector is not None or not diagnostic_origin or not diagnostic_ca:
+            raise ValueError("Synthetic diagnostics require remote mode, origin and CA")
+        validate_lab_connection(cp, url)
+        diagnostics = DiagnosticLab(diagnostic_origin, diagnostic_ca)
     ssl_context = tls_context(url, ca)
     if basic_password is not None and not basic_password:
         raise ValueError("--basic-password cannot be empty")
@@ -138,6 +147,7 @@ async def run_charge_point(*, cp: str, url: str, ca: str | None, vendor: str,
             cp, connection, vendor=vendor, model=model,
             connectors=connectors, power_kw=power_kw, meter_interval=meter_interval,
             battery_kwh=battery_kwh, initial_soc=initial_soc, seed=seed,
+            diagnostics=diagnostics,
         )
         receiver = asyncio.create_task(charge_point.start())
         try:
@@ -161,9 +171,11 @@ async def run_charge_point(*, cp: str, url: str, ca: str | None, vendor: str,
                         return_when=asyncio.FIRST_COMPLETED,
                     )
                     if shutdown_waiter in done:
+                        await charge_point.shutdown_diagnostics()
                         print("Stopping active simulator transactions...", flush=True)
                         await asyncio.wait_for(charge_point.shutdown_sessions(), timeout=15)
                     elif reset_waiter in done:
+                        await charge_point.shutdown_diagnostics()
                         # Allow the OCPP Reset response to flush before disconnect.
                         await asyncio.sleep(0.1)
                         await charge_point.shutdown_sessions(
@@ -208,6 +220,9 @@ async def run_charge_point(*, cp: str, url: str, ca: str | None, vendor: str,
                     shutdown_waiter.cancel()
                     await asyncio.gather(heartbeat, shutdown_waiter, return_exceptions=True)
         finally:
+            if charge_point.diagnostic_task is not None:
+                charge_point.diagnostic_task.cancel()
+                await asyncio.gather(charge_point.diagnostic_task, return_exceptions=True)
             receiver.cancel()
             await asyncio.gather(receiver, return_exceptions=True)
     for signum in installed_signals:
@@ -219,4 +234,5 @@ async def run_charge_point(*, cp: str, url: str, ca: str | None, vendor: str,
             power_kw=power_kw, meter_interval=meter_interval,
             battery_kwh=battery_kwh, initial_soc=initial_soc, seed=seed,
             basic_password=basic_password, basic_user=basic_user,
+            diagnostic_origin=diagnostic_origin, diagnostic_ca=diagnostic_ca,
         )
