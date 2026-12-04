@@ -17,7 +17,7 @@ from ocpp_simulator.battery import Battery
 
 class SimulatorChargePoint(OCPPChargePoint):
     def __init__(self, charge_point_id, connection, *, vendor="Arthexis", model="Simulator", connectors=1, power_kw=7.2, meter_interval=5.0,
-                 battery_kwh=60.0, initial_soc=30.0, seed=1):
+                 battery_kwh=60.0, initial_soc=30.0, seed=1, diagnostics=None):
         super().__init__(charge_point_id, connection)
         self.vendor = vendor
         self.model = model
@@ -28,6 +28,8 @@ class SimulatorChargePoint(OCPPChargePoint):
                                     seed=seed + c) for c in range(1, connectors + 1)}
         self.reset_requested = asyncio.Event()
         self.reset_type = None
+        self.diagnostics = diagnostics
+        self.diagnostic_task = None
 
     async def boot(self):
         return await self.call(call.BootNotificationPayload(
@@ -105,6 +107,35 @@ class SimulatorChargePoint(OCPPChargePoint):
         self.reset_type = type
         self.reset_requested.set()
         return call_result.ResetPayload(status="Accepted")
+
+    @on(Action.GetDiagnostics)
+    def on_get_diagnostics(self, location, **kwargs):
+        # A disabled simulator must not touch the network. Only one job at a time.
+        if (self.diagnostics is None or not self.diagnostics.accepts(location)
+                or self.diagnostic_task is not None):
+            return call_result.GetDiagnosticsPayload()
+        self.diagnostic_task = asyncio.create_task(self._diagnostic_upload(location))
+        return call_result.GetDiagnosticsPayload(file_name="synthetic.zip")
+
+    async def _diagnostic_upload(self, location):
+        try:
+            await self.call(call.DiagnosticsStatusNotificationPayload(status="Uploading"))
+            uploaded = await asyncio.to_thread(self.diagnostics.upload, location)
+            await self.call(call.DiagnosticsStatusNotificationPayload(
+                status="Uploaded" if uploaded else "UploadFailed"))
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            # Neither exception text nor the capability URL may be printed.
+            print("Synthetic diagnostic transfer unconfirmed", flush=True)
+        finally:
+            self.diagnostic_task = None
+
+    async def shutdown_diagnostics(self):
+        if self.diagnostic_task is not None:
+            # The transfer has a short network deadline; cancellation alone does
+            # not stop a thread already uploading, so await its bounded completion.
+            await asyncio.gather(self.diagnostic_task, return_exceptions=True)
 
     async def shutdown_sessions(self, *, hard=False):
         if hard:

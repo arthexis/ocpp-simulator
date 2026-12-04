@@ -27,6 +27,8 @@ def build_parser():
     run.add_argument("--reconnect-timeout", type=float, default=0.0, help="Bounded transport recovery window per call (Python single-connector lab charge; 0 disables)")
     run.add_argument("--connector", type=int, help="Run one charge then exit")
     run.add_argument("--remote", action="store_true", help="Listen for remote CSMS commands")
+    run.add_argument("--diagnostic-origin", help="Opt-in synthetic diagnostics; exact disposable loopback HTTPS origin")
+    run.add_argument("--diagnostic-ca", help="Explicit CA for synthetic diagnostic uploads")
     run.add_argument("--connectors", type=int, default=1, help="Number of simulated connectors")
     run.add_argument("--rfid", default="TEST001")
     run.add_argument("--power", type=float, default=7.2, help="Charging ceiling in kW")
@@ -83,6 +85,9 @@ def main(argv=None):
         print(f"ocpp-simulator: {exc}", file=sys.stderr)
         return 2
     if backend == "go":
+        if any(arg.split("=",1)[0] in {"--diagnostic-origin","--diagnostic-ca"} for arg in argv):
+            print("Synthetic diagnostics require the Python backend",file=sys.stderr)
+            return 2
         if not argv or argv[0] in {"help", "-h", "--help"}:
             build_parser().print_help()
             return 0
@@ -111,6 +116,7 @@ def main_python(argv=None):
             battery_kwh=args.battery_kwh, initial_soc=args.soc, seed=args.seed,
             basic_password=args.basic_password, basic_user=args.basic_user,
             reconnect_timeout=args.reconnect_timeout,
+            diagnostic_origin=args.diagnostic_origin, diagnostic_ca=args.diagnostic_ca,
         ))
     except (OSError, ValueError, RuntimeError, TimeoutError) as exc:
         print(f"ocpp-simulator: {exc}", file=sys.stderr)
