@@ -101,7 +101,7 @@ def test_missing_backend_and_bad_checksum_record_fail_closed(tmp_path):
 
 
 def test_simulator_scoped_runner_workflow_is_retired():
-    """Simulator CI stays hosted; GWay Remote Draft #559 owns future deployment."""
+    """CI exercises the installer only on disposable hosted runners."""
     workflows = ROOT / ".github" / "workflows"
     assert not (workflows / "deploy-main.yml").exists()
     ci = (workflows / "ci.yml").read_text(encoding="utf-8")
@@ -162,3 +162,28 @@ def test_main_fence_is_between_build_and_pointer_writes():
     assert "lookup('ansible.builtin.env', 'OCPP_SIMULATOR_EXPECTED_MAIN_SHA')" in role
     assert (ROOT / "scripts/verify_main_head.py").is_file()
     assert (ROOT / "scripts/verify_main_install.py").is_file()
+
+
+def test_manual_installer_forwards_each_request_and_exit_code(tmp_path):
+    """Run the executable provider entry point with an isolated Ansible spy."""
+    import subprocess
+
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    spy = tools / "ansible-playbook"
+    spy.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$HOME/calls"\nexit "$RESULT"\n')
+    spy.chmod(0o755)
+    for name in ("go", "gh"):
+        stub = tools / name
+        stub.write_text('#!/bin/sh\ntouch "$HOME/unexpected"\nexit 99\n')
+        stub.chmod(0o755)
+    env = {"HOME": str(tmp_path), "PATH": f"{tools}:/usr/bin:/bin"}
+    for code in (0, 0, 17):
+        result = subprocess.run([str(ROOT / "deploy.sh")], cwd=ROOT,
+                                env=dict(env, RESULT=str(code)),
+                                capture_output=True, text=True, timeout=10)
+        assert result.returncode == code, result.stderr
+        assert f"(exit {code})" in result.stdout
+    expected = f"{ROOT}/ansible/playbooks/install.yml -i localhost, -c local"
+    assert (tmp_path / "calls").read_text().splitlines() == [expected] * 3
+    assert not (tmp_path / "unexpected").exists()
