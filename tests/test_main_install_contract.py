@@ -170,6 +170,11 @@ def test_manual_installer_forwards_each_request_and_exit_code(tmp_path):
 
     tools = tmp_path / "tools"
     tools.mkdir()
+    # Debian CI containers run as root. Model the provider account only
+    # inside this fixture, where the playbook is always a local spy.
+    identity = tools / "id"
+    identity.write_text('#!/bin/sh\n[ "$1" = -u ] || exit 1\necho 1000\n')
+    identity.chmod(0o755)
     spy = tools / "ansible-playbook"
     spy.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$HOME/calls"\nexit "$RESULT"\n')
     spy.chmod(0o755)
