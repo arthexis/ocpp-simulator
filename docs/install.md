@@ -23,11 +23,22 @@ Add `~/.local/bin` to PATH. The public CLI dispatches to Python unless
 Python entry point. Go is built on managed installations but remains
 experimental. No service, charging session or CSMS connection is started.
 
-For managed deployment, the existing coordinator passes
-`OCPP_SIMULATOR_EXPECTED_MAIN_SHA` and verifies exact main provenance with
-`scripts/verify_main_head.py` after compilation and before pointer changes.
-A failed or changed GitHub HEAD check denies activation; the remote query
-and local link update cannot be atomic. `scripts/verify_main_install.py`
+Installation requires an explicit operator request. A merge or green CI
+only reports readiness. Hosted CI tests this installer in a disposable
+workspace. It never requests a node deployment.
+
+For [GWay Remote manual deployment](https://github.com/arthexis/gway-remote/blob/main/docs/mcp-node-deploy.md),
+use discovery and preview to confirm an installed provider declaration
+pinned to the intended clean checkout with this executable `deploy.sh` as
+runner. If unavailable, report that prerequisite. Submit `node_deploy` once
+and follow `node_deploy_status` by request ID. The declared revision is
+a target. Only report an installed revision from local release evidence.
+A failed or unknown result does not prove activation.
+
+The standard invocation needs no GitHub lookup. The optional maintainer
+guard `OCPP_SIMULATOR_EXPECTED_MAIN_SHA` explicitly requests live main
+verification before activation. Leave it unset for manual pinned installs.
+`scripts/verify_main_install.py`
 validates release identity, CLI links, executable files, previous release
 semantics and private lab binary SHA-256. Use its `--help` for arguments.
 Retain the previous release for managed rollback; do not edit release contents.
