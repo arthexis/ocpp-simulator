@@ -105,7 +105,8 @@ def test_simulator_scoped_runner_workflow_is_retired():
     workflows = ROOT / ".github" / "workflows"
     assert not (workflows / "deploy-main.yml").exists()
     ci = (workflows / "ci.yml").read_text(encoding="utf-8")
-    assert "  push:\n    branches:\n      - main" in ci
+    assert "  push:" not in ci
+    assert "  pull_request:" in ci
     assert "Verify obsolete simulator-scoped runner workflow is removed" in ci
     assert "runs-on: ubuntu-latest" in ci
     tasks = (ROOT / "ansible/roles/ocpp_simulator/tasks/main.yml").read_text(
@@ -182,7 +183,17 @@ def test_manual_installer_forwards_each_request_and_exit_code(tmp_path):
         stub = tools / name
         stub.write_text('#!/bin/sh\ntouch "$HOME/unexpected"\nexit 99\n')
         stub.chmod(0o755)
-    env = {"HOME": str(tmp_path), "PATH": f"{tools}:/usr/bin:/bin"}
+    controller = tools / "controller-python"
+    controller.write_text(
+        '#!/bin/sh\ncase "$3" in\n'
+        '  */controller_probe.py) printf "%s\\n" "$0" ;;\n'
+        '  -c) echo 2.14.18 ;;\n'
+        '  -m) shift 4; exec ansible-playbook "$@" ;;\n'
+        '  *) exit 2 ;;\nesac\n'
+    )
+    controller.chmod(0o755)
+    env = {"HOME": str(tmp_path), "PATH": f"{tools}:/usr/bin:/bin",
+           "ANSIBLER_CONTROLLER_PYTHON": str(controller)}
     for code in (0, 0, 17):
         result = subprocess.run([str(ROOT / "deploy.sh")], cwd=ROOT,
                                 env=dict(env, RESULT=str(code)),
