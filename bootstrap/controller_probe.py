@@ -140,9 +140,7 @@ def bootstrap(wheelhouse: Path) -> Path | None:
         if versions:
             exact.setdefault(parts[0], set()).update(versions)
     supported = tuple(
-        version
-        for version in WHEEL_PYTHON
-        if all(version in group for group in exact.values())
+        version for version in WHEEL_PYTHON if all(version in group for group in exact.values())
     )
     check = f"import sys; assert sys.version_info[:2] in {supported!r}; import venv, ensurepip"
     for candidate in candidates():
